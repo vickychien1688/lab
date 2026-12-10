@@ -838,23 +838,30 @@ async function saveBulk(roomId) {
   if (r.ok) { closeModal(); await refreshAll(); alert('已新增 ' + r.created + ' 位學生'); } else alert('新增失敗');
 }
 
+// 今天日期 yyyy-mm-dd（本機時間＝台灣）
+function todayStr() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function renderAssignments() {
   const t = $('assignTable'); if (!t) return;
   const roomId = $('aRoom') ? $('aRoom').value : '';
-  const list = DB.assignments.filter(a => a.roomId === roomId).sort((a, b) => (a.order || 0) - (b.order || 0));
+  // 開始日新的在上面；同一天派的照派的先後
+  const made = a => { const m = /^a(\d{13})/.exec(a.assignId || ''); return m ? Number(m[1]) : 0; };
+  const list = DB.assignments.filter(a => a.roomId === roomId)
+    .sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || '')) || (made(a) - made(b)));
+  const today = todayStr();
   t.innerHTML = `
-    <tr><th>指派內容（書 · 課次）</th><th>截止日</th><th>顯示</th><th></th></tr>
+    <tr><th>指派內容（書 · 課次）</th><th>開始日</th><th>截止日</th><th>顯示</th><th></th></tr>
     ${list.map(a => `<tr>
       <td><b>${esc(bookLabel(a.classId))}</b> · ${esc(lessonLabelOf(a.classId, a.lessonId))}</td>
+      <td>${esc(a.startDate) || '—'}${a.startDate && a.startDate > today ? ' <span class="pill new">還沒開始</span>' : ''}</td>
       <td>${esc(a.dueDate) || '—'}</td>
       <td>${String(a.active).toLowerCase() === 'no' ? '隱藏' : '✅'}</td>
       <td><button class="btn btn-ghost btn-sm" onclick="editAssignmentById('${esc(a.assignId)}')">編輯</button>
           <button class="btn btn-danger btn-sm" onclick="delAssignment('${esc(a.assignId)}')">🗑</button></td>
-    </tr>`).join('') || `<tr><td colspan="4" class="hint">${DB.rooms.length ? '這個班還沒派作業，按「＋ 指派作業」。' : '請先到「班級」分頁新增班級。'}</td></tr>`}`;
+    </tr>`).join('') || `<tr><td colspan="5" class="hint">${DB.rooms.length ? '這個班還沒派作業，按「＋ 指派作業」。' : '請先到「班級」分頁新增班級。'}</td></tr>`}`;
 }
 function editAssignment(a) {
   const roomId = (a && a.roomId) || ($('aRoom') ? $('aRoom').value : '');
-  a = a || { assignId: '', roomId: roomId, classId: '', lessonId: '', dueDate: '', active: 'yes', note: '' };
+  a = a || { assignId: '', roomId: roomId, classId: '', lessonId: '', startDate: todayStr(), dueDate: '', active: 'yes', note: '' };
   const ropts = DB.rooms.map(r => `<option value="${esc(r.roomId)}" ${r.roomId === a.roomId ? 'selected' : ''}>${esc(r.roomName)}</option>`).join('');
   const bopts = DB.classes.map(c => `<option value="${esc(c.classId)}" ${c.classId === a.classId ? 'selected' : ''}>${esc(bookLabel(c.classId))}</option>`).join('');
   openModal(`
@@ -862,7 +869,10 @@ function editAssignment(a) {
     <label class="fld">指派給哪個班級</label><select id="gRoom">${ropts}</select>
     <label class="fld">選書本</label><select id="gBook" onchange="fillAssignLessons()">${bopts}</select>
     <label class="fld">選課次</label><select id="gLesson"></select>
-    <label class="fld">截止日（可空）</label><input id="gDue" type="date" value="${esc(a.dueDate)}">
+    <div class="grid2">
+      <div><label class="fld">開始日（這天起孩子看得到）</label><input id="gStart" type="date" value="${esc(a.startDate || todayStr())}"></div>
+      <div><label class="fld">截止日（可空）</label><input id="gDue" type="date" value="${esc(a.dueDate)}"></div>
+    </div>
     <input type="hidden" id="gId" value="${esc(a.assignId)}">
     <input type="hidden" id="gLessonCur" value="${esc(a.lessonId)}">
     <div style="height:12px"></div>
@@ -879,7 +889,9 @@ function fillAssignLessons() {
 async function saveAssignment() {
   const roomId = $('gRoom').value, classId = $('gBook').value, lessonId = $('gLesson').value;
   if (!roomId || !classId || !lessonId) return alert('請選班級、書本、課次');
-  const r = await apiCall({ action: 'saveAssignment', password: PW, assignId: $('gId').value, roomId, classId, lessonId, dueDate: $('gDue').value });
+  const startDate = $('gStart').value || todayStr(), dueDate = $('gDue').value;
+  if (dueDate && dueDate < startDate) return alert('截止日不能早於開始日');
+  const r = await apiCall({ action: 'saveAssignment', password: PW, assignId: $('gId').value, roomId, classId, lessonId, startDate, dueDate });
   if (r.ok) { closeModal(); await refreshAll(); } else alert('儲存失敗');
 }
 async function delAssignment(id) {

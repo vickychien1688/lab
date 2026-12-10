@@ -113,3 +113,6 @@ insert into public.paslab_rooms (id, name, code, active, sort) values
   on conflict (id) do nothing;
 
 select 'paslab schema ready' as result;
+
+-- 2026-12-10：作業加「開始日」（yyyy-MM-dd；到這天孩子才看得到，孩子頁依此排序）
+alter table public.paslab_assignments add column if not exists start_date text not null default '';

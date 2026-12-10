@@ -38,6 +38,11 @@ function tsFmt(ts: string): string {
   const t = new Date(d.getTime() + 8 * 3600 * 1000);
   return `${t.getUTCFullYear()}-${p(t.getUTCMonth() + 1)}-${p(t.getUTCDate())} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())}:${p(t.getUTCSeconds())}`;
 }
+// 台灣今天的日期 yyyy-MM-dd（作業開始日比對用）
+function todayTW(): string {
+  const t = new Date(Date.now() + 8 * 3600 * 1000);
+  return t.toISOString().slice(0, 10);
+}
 async function q<T>(r: Promise<{ data: T; error: { message: string } | null }>): Promise<T> {
   const { data, error } = await r;
   if (error) throw new Error(error.message);
@@ -59,7 +64,7 @@ const roomOut = (r: any) => ({ roomId: r.id, roomName: r.name, code: r.code, act
 const stuOut = (s: any) => ({ studentId: s.id, roomId: s.room_id, name: s.name, pin: s.pin || "", active: yn(s.active), order: s.sort });
 const asnOut = (a: any) => ({
   assignId: a.id, roomId: a.room_id, classId: a.book_id, lessonId: a.lesson_id,
-  dueDate: a.due_date || "", active: yn(a.active), order: a.sort, note: a.note || "",
+  startDate: a.start_date || "", dueDate: a.due_date || "", active: yn(a.active), order: a.sort, note: a.note || "",
 });
 const subOut = (s: any) => ({
   _row: s.id, timestamp: tsFmt(s.ts), classId: s.book_id, lessonId: s.lesson_id,
@@ -142,7 +147,10 @@ async function myAssignments(d: any) {
   const subs = d.studentId
     ? await q(sb.from("paslab_submissions").select("*").eq("student_id", d.studentId).order("ts", { ascending: false }))
     : [];
-  const out = (asns as any[]).map((a) => {
+  // 還沒到開始日的作業先不給孩子看
+  const today = todayTW();
+  const visible = (asns as any[]).filter((a) => !a.start_date || a.start_date <= today);
+  const out = visible.map((a) => {
     const book = (books as any[]).find((b) => b.id === a.book_id);
     const lesson = (lessons as any[]).find((l) => l.book_id === a.book_id && l.lesson_id === a.lesson_id);
     const last = (subs as any[]).find(
@@ -151,7 +159,7 @@ async function myAssignments(d: any) {
     return {
       assignId: a.id, classId: a.book_id, lessonId: a.lesson_id,
       bookTitle: book?.title || a.book_id, gradeName: "", lessonLabel: lesson?.label || a.lesson_id,
-      dueDate: a.due_date || "", note: a.note || "",
+      startDate: a.start_date || "", dueDate: a.due_date || "", note: a.note || "",
       done: !!last, status: last?.status || "", score: last?.score ?? "",
       comment: last?.comment ?? "", commentImg: last?.comment_img || "", submittedAt: last ? tsFmt(last.ts) : "",
     };
@@ -324,7 +332,11 @@ async function saveStudentsBulk(d: any) {
 }
 const saveAssignment = (d: any) => {
   const id = d.assignId || newId("a");
-  return q(sb.from("paslab_assignments").upsert({ id, room_id: d.roomId || "", book_id: d.classId || "", lesson_id: d.lessonId || "", due_date: d.dueDate || "", active: toBool(d.active), sort: Number(d.order || 99), note: d.note || "" }).select())
+  const row: any = { id, room_id: d.roomId || "", book_id: d.classId || "", lesson_id: d.lessonId || "", due_date: d.dueDate || "", active: toBool(d.active), sort: Number(d.order || 99), note: d.note || "" };
+  // 開始日：有填就用；新作業沒填就是今天；舊版後台沒送這欄時不覆蓋原本的
+  if (d.startDate !== undefined) row.start_date = String(d.startDate || "") || todayTW();
+  else if (!d.assignId) row.start_date = todayTW();
+  return q(sb.from("paslab_assignments").upsert(row).select())
     .then(() => ({ ok: true }));
 };
 const deleteAssignment = (d: any) =>
