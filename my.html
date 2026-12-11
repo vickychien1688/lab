@@ -31,6 +31,12 @@
     .hw-late { background: #fff6ec; border: 2px solid #f3c89a; border-radius: 18px; padding: 4px 14px 6px; }
     .hw-late .hw-sec { color: var(--warn); }
     .hw-late .hw-num { background: var(--warn); }
+    .hw-btns { display: flex; flex-direction: column; gap: 6px; align-items: stretch; flex: none; }
+    .hw-tries { margin-top: 8px; }
+    .hw-tries summary { cursor: pointer; color: var(--muted); font-weight: 700; font-size: 14px; }
+    .hw-try { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px dashed var(--line); }
+    .hw-try .when { font-size: 13px; color: var(--muted); }
+    .hw-try .playerHolder { flex-basis: 100%; }
     .hw-party { text-align: center; background: #ddeee4; border: 2px solid #bcdcc9; border-radius: 18px; padding: 22px; margin-bottom: 8px; }
     .hw-party .big { font-size: 40px; }
     .hw-party .t { font-size: 20px; font-weight: 800; color: var(--ok); margin-top: 4px; }
@@ -49,11 +55,6 @@
       <div class="title-badge">📋 我的作業</div>
       <div id="list"><p class="hint">載入中…</p></div>
     </div>
-    <div class="card">
-      <div class="title-badge">🎵 我的錄音紀錄</div>
-      <p class="hint">你交過的每一次錄音都存在這裡，隨時可以回聽、看自己的進步。</p>
-      <div id="recList"><p class="hint">載入中…</p></div>
-    </div>
   </div>
 
   <script src="assets/config.js?v=20260724b"></script>
@@ -68,11 +69,14 @@
       if (!STU) return;
       el('hello').innerHTML = '👋 ' + esc(STU.name) + '　<span style="color:var(--muted);font-size:12px;letter-spacing:0">' + esc(STU.roomName || '') + '</span>';
       try {
-        const r = await apiCall({ action: 'myAssignments', roomId: STU.roomId, studentId: STU.studentId });
+        const [r, rs] = await Promise.all([
+          apiCall({ action: 'myAssignments', roomId: STU.roomId, studentId: STU.studentId }),
+          apiCall({ action: 'mySubmissions', studentId: STU.studentId }).catch(() => ({ ok: false })),
+        ]);
         const box = el('list');
         if (!r.ok) { box.innerHTML = '<p class="hint">載入失敗，請重新整理。</p>'; return; }
         if (!r.assignments.length) { box.innerHTML = '<p class="hint">目前老師還沒有派作業給你 🎉<br>過陣子再回來看看。</p>'; return; }
-        renderHomework(box, r.assignments);
+        renderHomework(box, r.assignments, rs && rs.ok ? rs.submissions : []);
       } catch (e) { el('list').innerHTML = '<p class="hint">連線失敗，請重新整理。</p>'; }
     })();
 
@@ -90,12 +94,17 @@
       }
       return '<span class="pill new">📨 已交出・等老師評分</span>';
     }
+    function miniScore(x) {
+      if (x.status !== 'reviewed') return '<span class="pill new">等老師評分</span>';
+      return (x.score !== '' && x.score != null) ? `<span class="pill reviewed">${esc(x.score)}${/^\d+$/.test(String(x.score)) ? ' 分' : ''}</span>` : '<span class="pill reviewed">老師已看過</span>';
+    }
     function teacherNote(a) {
       if (a.status !== 'reviewed') return '';
       const img = a.commentImg ? `<div style="margin-top:6px"><img src="${esc(a.commentImg)}" style="max-width:160px;max-height:120px;border-radius:10px"></div>` : '';
       return (a.comment ? `<div style="margin-top:6px;font-size:14px"><b style="color:var(--primary)">老師評語：</b>${esc(a.comment)}</div>` : '') + img;
     }
-    function renderHomework(box, list) {
+    function renderHomework(box, list, subs) {
+      subs = subs || [];
       const today = ymd(new Date());
       // 開始日新的排前面；同一天開始的，照老師派的順序（Ch 1-1 → 1-2 → 1-3）
       const byNew = (x, y) => startOf(y).localeCompare(startOf(x)) || (madeAt(x) - madeAt(y));
@@ -139,11 +148,24 @@
         h += `<div class="hw-block hw-late"><div class="hw-sec">⏳ 需要補交的功課（${overdue.length} 項）</div>${overdue.map(a => row(a, '!', '🎤 補交')).join('')}</div>`;
       }
       if (done.length) {
-        const drow = a => `<div class="hw-row hw-done">
-            <div class="hw-num">✓</div>
-            <div class="grow"><div class="t">${esc(a.bookTitle)} · ${esc(a.lessonLabel)}</div><div style="margin-top:4px">${scoreBadge(a)}</div>${teacherNote(a)}</div>
-            <a class="btn btn-ghost btn-sm" style="text-decoration:none" href="${linkOf(a)}">再錄一次</a>
+        // 這份功課錄過的每一次（新的在前）
+        const triesOf = a => subs.filter(x => x.bookTitle === a.bookTitle && x.lessonLabel === a.lessonLabel);
+        const tryLine = (x, i, n) => `<div class="hw-try">
+            <span class="when">第 ${n - i} 次・${esc(String(x.timestamp || '').slice(5, 16).replace('-', '/'))}</span>${miniScore(x)}
+            <button class="btn btn-ghost btn-sm" onclick="playMine(${x.id}, this)">▶ 聽</button>
+            <div class="playerHolder"></div>
           </div>`;
+        const drow = a => {
+          const tries = triesOf(a);
+          const latest = tries[0];
+          const listen = latest ? `<button class="btn btn-ghost btn-sm" onclick="playMine(${latest.id}, this)">▶ 回聽</button>` : '';
+          const more = tries.length > 1 ? `<details class="hw-tries"><summary>錄了 ${tries.length} 次，聽之前的 ▾</summary>${tries.map((x, i) => tryLine(x, i, tries.length)).join('')}</details>` : '';
+          return `<div class="hw-row hw-done">
+            <div class="hw-num">✓</div>
+            <div class="grow"><div class="t">${esc(a.bookTitle)} · ${esc(a.lessonLabel)}</div><div class="hw-meta">${when(a)}${a.submittedAt ? `・${md(String(a.submittedAt).slice(0, 10))} 交的` : ''}</div><div style="margin-top:4px">${scoreBadge(a)}</div>${teacherNote(a)}<div class="playerHolder"></div>${more}</div>
+            <div class="hw-btns">${listen}<a class="btn btn-ghost btn-sm" style="text-decoration:none" href="${linkOf(a)}">再錄一次</a></div>
+          </div>`;
+        };
         h += `<div class="hw-block"><div class="hw-sec">✅ 完成的功課（${done.length} 項）</div>` + done.slice(0, 3).map(drow).join('');
         if (done.length > 3) h += `<details class="hw-more"><summary>看更早完成的 ${done.length - 3} 項 ▾</summary>${done.slice(3).map(drow).join('')}</details>`;
         h += `</div>`;
@@ -151,31 +173,6 @@
       box.innerHTML = h;
     }
 
-    // 我的錄音紀錄：每一筆都能回聽
-    (async () => {
-      if (!STU) return;
-      const box = el('recList');
-      try {
-        const r = await apiCall({ action: 'mySubmissions', studentId: STU.studentId });
-        if (!r.ok) { box.innerHTML = '<p class="hint">載入失敗，請重新整理。</p>'; return; }
-        if (!r.submissions.length) { box.innerHTML = '<p class="hint">還沒有錄音。交出第一份作業後，就會出現在這裡！</p>'; return; }
-        box.innerHTML = r.submissions.map(s => {
-          const reviewed = s.status === 'reviewed';
-          const hasScore = s.score !== '' && s.score != null;
-          const badge = reviewed ? (hasScore ? `<span class="pill reviewed">✅ ${esc(s.score)}${/^\d+$/.test(String(s.score)) ? ' 分' : ''}</span>` : '<span class="pill reviewed">✅ 老師已看過</span>') : '<span class="pill new">等待評分</span>';
-          const img2 = reviewed && s.commentImg ? `<div style="margin-top:6px"><img src="${esc(s.commentImg)}" style="max-width:150px;max-height:120px;border-radius:10px"></div>` : '';
-          const cmt = (reviewed && s.comment ? `<div style="margin-top:6px;color:var(--text);font-size:14px"><b style="color:var(--primary)">老師評語：</b>${esc(s.comment)}</div>` : '') + img2;
-          return `<div style="background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px">
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-              <b>${esc(s.bookTitle)} · ${esc(s.lessonLabel)}</b>${badge}
-              <small style="color:var(--muted)">${esc(s.timestamp)}</small>
-              <button class="btn btn-ghost btn-sm" onclick="playMine(${s.id}, this)">▶ 回聽</button>
-            </div>
-            <div class="playerHolder"></div>${cmt}
-          </div>`;
-        }).join('');
-      } catch (e) { box.innerHTML = '<p class="hint">連線失敗，請重新整理。</p>'; }
-    })();
     // 學生自己設定/更改 PIN 碼
     async function changePin() {
       const oldPin = prompt('如果你已經有 PIN 碼，請先輸入舊的 PIN（沒有就直接按「好」）：');
@@ -188,16 +185,18 @@
       } catch (e) { alert('連線失敗，請再試一次'); }
     }
     async function playMine(id, btn) {
-      const holder = btn.closest('div').parentElement.querySelector('.playerHolder');
+      const row = btn.closest('.hw-try') || btn.closest('.hw-row');
+      const holder = row.querySelector('.playerHolder');
+      const label = btn.innerText;
       if (holder.dataset.loaded) { holder.querySelector('audio').play(); return; }
       btn.innerText = '載入中…';
       try {
         const r = await apiCall({ action: 'myAudio', id, studentId: STU.studentId });
-        btn.innerText = '▶ 回聽';
+        btn.innerText = label;
         if (!r.ok) { alert('讀取失敗，請稍後再試'); return; }
         holder.innerHTML = `<audio controls autoplay src="${esc(r.url)}" style="width:100%;margin-top:8px"></audio>`;
         holder.dataset.loaded = '1';
-      } catch (e) { btn.innerText = '▶ 回聽'; alert('連線失敗'); }
+      } catch (e) { btn.innerText = label; alert('連線失敗'); }
     }
   </script>
 </body>
